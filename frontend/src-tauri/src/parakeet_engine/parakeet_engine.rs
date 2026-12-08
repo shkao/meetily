@@ -1,3 +1,4 @@
+use crate::parakeet_engine::cohere_model::CohereModel;
 use crate::parakeet_engine::model::ParakeetModel;
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
@@ -69,10 +70,19 @@ impl DownloadProgress {
     }
 }
 
+/// Which network a catalog entry runs. Both families are ONNX models that
+/// share this engine's download, discovery and lifecycle handling.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub enum ModelFamily {
+    Parakeet,
+    Cohere,
+}
+
 /// Information about a Parakeet model
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelInfo {
     pub name: String,
+    pub family: ModelFamily,
     pub path: PathBuf,
     pub size_mb: u32,
     pub quantization: QuantizationType,
@@ -89,6 +99,7 @@ struct ArtifactSpec {
 
 struct ModelSpec {
     name: &'static str,
+    family: ModelFamily,
     size_mb: u32,
     quantization: QuantizationType,
     speed: &'static str,
@@ -117,9 +128,27 @@ const PARAKEET_V2_ARTIFACTS: &[ArtifactSpec] = &[
     ArtifactSpec { filename: "vocab.txt", exact_bytes: 9_384 },
 ];
 
+const COHERE_NANO_ARTIFACTS: &[ArtifactSpec] = &[
+    ArtifactSpec { filename: "preprocessor.onnx", exact_bytes: 1_190_501 },
+    ArtifactSpec { filename: "encoder.int8.onnx", exact_bytes: 569_336_058 },
+    ArtifactSpec { filename: "decoder.int8.onnx", exact_bytes: 152_210_239 },
+    ArtifactSpec { filename: "vocab.txt", exact_bytes: 207_432 },
+];
+
 const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[
     ModelSpec {
+        name: "cohere-transcribe-2.0-nano-int8",
+        family: ModelFamily::Cohere,
+        size_mb: 690,
+        quantization: QuantizationType::Int8,
+        speed: "Ultra Fast (multilingual)",
+        description: "Cohere Transcribe 2.0 Nano: 14 languages including Japanese and Chinese, int8",
+        source_base_url: "https://huggingface.co/AugmentedHearing/cohere-transcribe-2.0-nano-onnx/resolve/c0ae7fc1dd08f12e7bc4a381a08b271e0e9a7632",
+        artifacts: COHERE_NANO_ARTIFACTS,
+    },
+    ModelSpec {
         name: "parakeet-tdt-0.6b-v3-int8",
+        family: ModelFamily::Parakeet,
         size_mb: 670,
         quantization: QuantizationType::Int8,
         speed: "Ultra Fast (v3)",
@@ -129,6 +158,7 @@ const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[
     },
     ModelSpec {
         name: "parakeet-tdt-0.6b-v2-int8",
+        family: ModelFamily::Parakeet,
         size_mb: 661,
         quantization: QuantizationType::Int8,
         speed: "Fast (v2)",
@@ -260,9 +290,15 @@ impl From<std::io::Error> for ParakeetEngineError {
     }
 }
 
+/// The network behind the currently loaded catalog entry.
+enum LoadedModel {
+    Parakeet(ParakeetModel),
+    Cohere(CohereModel),
+}
+
 pub struct ParakeetEngine {
     models_dir: PathBuf,
-    current_model: Arc<RwLock<Option<ParakeetModel>>>,
+    current_model: Arc<RwLock<Option<LoadedModel>>>,
     current_model_name: Arc<RwLock<Option<String>>>,
     model_lifecycle_lock: Mutex<()>,
     pub(crate) available_models: Arc<RwLock<HashMap<String, ModelInfo>>>,
@@ -366,6 +402,7 @@ impl ParakeetEngine {
 
                 models.push(ModelInfo {
                     name: spec.name.to_string(),
+                    family: spec.family,
                     path: model_path,
                     size_mb: spec.size_mb,
                     quantization: spec.quantization,
@@ -459,6 +496,7 @@ impl ParakeetEngine {
                 log::info!("Loading Parakeet model: {}", model_name);
 
                 let quantized = model_info.quantization == QuantizationType::Int8;
+                let family = model_info.family;
                 let model_path = model_info.path.clone();
                 #[cfg(test)]
                 let model_lifecycle_test_hook = self.load_test_hook().await;
@@ -470,8 +508,15 @@ impl ParakeetEngine {
                         hook.load_started.notify_one();
                         runtime_handle.block_on(hook.continue_load.notified());
                     }
-                    ParakeetModel::new(&model_path, quantized)
-                        .map_err(|error| error.to_string())
+                    match family {
+                        ModelFamily::Parakeet => {
+                            ParakeetModel::new(&model_path, quantized).map(LoadedModel::Parakeet)
+                        }
+                        ModelFamily::Cohere => {
+                            CohereModel::new(&model_path).map(LoadedModel::Cohere)
+                        }
+                    }
+                    .map_err(|error| error.to_string())
                 })
                 .await
                 .map_err(|error| {
@@ -541,18 +586,31 @@ impl ParakeetEngine {
 
     /// Transcribe audio samples using the loaded Parakeet model
     pub async fn transcribe_audio(&self, audio_data: Vec<f32>) -> Result<String> {
+        self.transcribe_audio_with_language(audio_data, None).await
+    }
+
+    /// Transcribe with meetily's language preference. Parakeet always
+    /// auto-detects; Cohere uses the code ("ja", "zh", ...) or detects on
+    /// "auto"/None.
+    pub async fn transcribe_audio_with_language(
+        &self,
+        audio_data: Vec<f32>,
+        language: Option<String>,
+    ) -> Result<String> {
         let mut model_guard = self.current_model.write().await;
         let model = model_guard
             .as_mut()
             .ok_or_else(|| anyhow!("No Parakeet model loaded. Please load a model first."))?;
 
-
-        let result = model
-            .transcribe_samples(audio_data)
-            .map_err(|e| anyhow!("Parakeet transcription failed: {}", e))?;
-
-
-        Ok(result.text)
+        match model {
+            LoadedModel::Parakeet(model) => Ok(model
+                .transcribe_samples(audio_data)
+                .map_err(|e| anyhow!("Parakeet transcription failed: {}", e))?
+                .text),
+            LoadedModel::Cohere(model) => model
+                .transcribe_samples(audio_data, language.as_deref())
+                .map_err(|e| anyhow!("Cohere transcription failed: {}", e)),
+        }
     }
 
     /// Get the models directory path
@@ -1239,6 +1297,7 @@ mod tests {
     ];
     const SMALL_MODEL_SPECS: &[ModelSpec] = &[ModelSpec {
         name: TEST_MODEL_NAME,
+        family: ModelFamily::Parakeet,
         size_mb: 1,
         quantization: QuantizationType::Int8,
         speed: "test",
@@ -1352,6 +1411,7 @@ mod tests {
             TEST_MODEL_NAME.to_string(),
             ModelInfo {
                 name: TEST_MODEL_NAME.to_string(),
+                family: ModelFamily::Parakeet,
                 path: model_dir.clone(),
                 size_mb: 1,
                 quantization: QuantizationType::Int8,

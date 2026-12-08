@@ -7,9 +7,9 @@
 /// This is the recommended balance of accuracy and speed.
 pub const DEFAULT_WHISPER_MODEL: &str = "large-v3-turbo";
 
-/// Default Parakeet model for transcription when no preference is configured.
-/// This is the quantized version optimized for speed.
-pub const DEFAULT_PARAKEET_MODEL: &str = "parakeet-tdt-0.6b-v3-int8";
+/// Default model for the "parakeet" (local ONNX) provider when no preference
+/// is configured: Cohere Transcribe 2.0 Nano, which adds Japanese and Chinese.
+pub const DEFAULT_PARAKEET_MODEL: &str = "cohere-transcribe-2.0-nano-int8";
 
 /// Whisper model catalog with metadata for all supported models.
 /// Used by both WhisperEngine::discover_models() and discover_models_standalone().

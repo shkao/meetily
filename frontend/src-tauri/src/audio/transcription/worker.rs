@@ -446,7 +446,11 @@ async fn transcribe_chunk_with_provider<R: Runtime>(
             }
         }
         TranscriptionEngine::Parakeet(parakeet_engine) => {
-            match parakeet_engine.transcribe_audio(speech_samples).await {
+            let language = crate::get_language_preference_internal();
+            match parakeet_engine
+                .transcribe_audio_with_language(speech_samples, language)
+                .await
+            {
                 Ok(text) => Ok((text.trim().to_string(), None, false)),
                 Err(error) => {
                     let transcription_error = TranscriptionError::EngineFailed(error.to_string());
