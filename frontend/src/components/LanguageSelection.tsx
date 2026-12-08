@@ -119,22 +119,31 @@ interface LanguageSelectionProps {
   onLanguageChange: (language: string) => void;
   disabled?: boolean;
   provider?: 'localWhisper' | 'parakeet' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
+  model?: string;
 }
+
+// Languages Cohere Transcribe 2.0 has a prompt token for; it cannot translate
+const COHERE_LANGUAGES = new Set(['auto', 'ar', 'de', 'el', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'vi', 'zh']);
 
 export function LanguageSelection({
   selectedLanguage,
   onLanguageChange,
   disabled = false,
-  provider = 'localWhisper'
+  provider = 'localWhisper',
+  model
 }: LanguageSelectionProps) {
   const [saving, setSaving] = useState(false);
   const { setSelectedLanguage } = useConfig();
 
-  // Parakeet only supports auto-detection (doesn't support manual language selection)
-  const isParakeet = provider === 'parakeet';
-  const availableLanguages = isParakeet
-    ? LANGUAGES.filter(lang => lang.code === 'auto' || lang.code === 'auto-translate')
-    : LANGUAGES;
+  // The "parakeet" provider runs Parakeet (auto-detection only) or Cohere
+  // (manual selection among its 14 languages, no translation)
+  const isCohere = provider === 'parakeet' && !!model?.startsWith('cohere-');
+  const isParakeet = provider === 'parakeet' && !isCohere;
+  const availableLanguages = isCohere
+    ? LANGUAGES.filter(lang => COHERE_LANGUAGES.has(lang.code))
+    : isParakeet
+      ? LANGUAGES.filter(lang => lang.code === 'auto' || lang.code === 'auto-translate')
+      : LANGUAGES;
 
   const handleLanguageChange = async (languageCode: string) => {
     setSaving(true);

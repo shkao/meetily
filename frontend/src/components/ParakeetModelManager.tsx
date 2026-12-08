@@ -397,10 +397,10 @@ export function ParakeetModelManager({
   }
 
   const recommendedModel = models.find(m =>
-    m.name === 'parakeet-tdt-0.6b-v3-int8'
+    m.name === 'cohere-transcribe-2.0-nano-int8'
   );
   const otherModels = models.filter(m =>
-    m.name !== 'parakeet-tdt-0.6b-v3-int8'
+    m.name !== 'cohere-transcribe-2.0-nano-int8'
   );
 
   return (

@@ -8,8 +8,10 @@ export interface ParakeetModelInfo {
   status: ModelStatus;
   description?: string;
   quantization: QuantizationType;
+  family: ModelFamily;
 }
 
+export type ModelFamily = 'Parakeet' | 'Cohere';
 export type QuantizationType = 'FP32' | 'Int8';
 export type ModelAccuracy = 'High' | 'Good' | 'Decent';
 export type ProcessingSpeed = 'Slow' | 'Medium' | 'Fast' | 'Very Fast' | 'Ultra Fast';
@@ -52,11 +54,17 @@ export interface ModelDisplayInfo {
 }
 
 export const MODEL_DISPLAY_CONFIG: Record<string, ModelDisplayInfo> = {
+  'cohere-transcribe-2.0-nano-int8': {
+    friendlyName: 'Multilingual',
+    icon: '🌏',
+    tagline: 'Real time • 14 languages incl. Japanese and Chinese',
+    recommended: true,
+    tier: 'fastest'
+  },
   'parakeet-tdt-0.6b-v3-int8': {
     friendlyName: 'Lightning',
     icon: '⚡',
-    tagline: 'Real time • Best for speed, great accuracy',
-    recommended: true,
+    tagline: 'Real time • European languages only',
     tier: 'fastest'
   },
   'parakeet-tdt-0.6b-v2-int8': {
@@ -77,6 +85,14 @@ export const MODEL_DISPLAY_CONFIG: Record<string, ModelDisplayInfo> = {
 // Supported models: parakeet-tdt-0.6b in v2 and v3 variants
 // Source: https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx
 export const PARAKEET_MODEL_CONFIGS: Record<string, Partial<ParakeetModelInfo>> = {
+  'cohere-transcribe-2.0-nano-int8': {
+    description: 'Cohere Transcribe 2.0 Nano, 14 languages, int8',
+    size_mb: 690, // 569MB encoder + 152MB decoder + 1.2MB preprocessor + 0.2MB vocab
+    accuracy: 'High',
+    speed: 'Ultra Fast',
+    quantization: 'Int8',
+    family: 'Cohere'
+  },
   'parakeet-tdt-0.6b-v3-int8': {
     description: 'Real time on M4 Max, optimized for speed',
     size_mb: 670, // Actual download: 652MB encoder + 18.2MB decoder + 0.2MB extras
@@ -154,12 +170,8 @@ export function getModelPerformanceBadge(quantization: QuantizationType): { labe
 }
 
 export function getRecommendedModel(systemSpecs?: { ram: number; cores: number }): string {
-  // Default to Int8 quantized model (fastest)
-  if (!systemSpecs) return 'parakeet-tdt-0.6b-v3-int8';
-
-  // For any system, prefer Int8 for speed
-  // FP32 can be used if user explicitly wants higher precision
-  return 'parakeet-tdt-0.6b-v3-int8';
+  // Cohere Nano: as fast as Parakeet v3 int8 and adds Japanese and Chinese
+  return 'cohere-transcribe-2.0-nano-int8';
 }
 
 // Tauri command wrappers for Parakeet backend

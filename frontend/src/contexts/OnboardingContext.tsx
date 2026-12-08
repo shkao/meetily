@@ -7,7 +7,7 @@ import type { PermissionStatus, OnboardingPermissions } from '@/types/onboarding
 import { resolveOnboardingSummaryModelStatus } from '@/lib/onboarding-summary-model';
 import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
 
-const PARAKEET_MODEL = 'parakeet-tdt-0.6b-v3-int8';
+const PARAKEET_MODEL = 'cohere-transcribe-2.0-nano-int8';
 
 interface OnboardingStatus {
   version: string;

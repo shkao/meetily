@@ -10,10 +10,10 @@
 export const DEFAULT_WHISPER_MODEL = 'large-v3-turbo';
 
 /**
- * Default Parakeet model for transcription when no preference is configured.
- * This is the quantized version optimized for speed.
+ * Default model for the "parakeet" (local ONNX) provider when no preference
+ * is configured: Cohere Transcribe 2.0 Nano, which adds Japanese and Chinese.
  */
-export const DEFAULT_PARAKEET_MODEL = 'parakeet-tdt-0.6b-v3-int8';
+export const DEFAULT_PARAKEET_MODEL = 'cohere-transcribe-2.0-nano-int8';
 
 /**
  * Model defaults by provider type
