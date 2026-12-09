@@ -12,7 +12,7 @@ export interface ParakeetModelInfo {
 }
 
 export type ModelFamily = 'Parakeet' | 'Cohere';
-export type QuantizationType = 'FP32' | 'Int8';
+export type QuantizationType = 'FP32' | 'Int8' | 'Int4';
 export type ModelAccuracy = 'High' | 'Good' | 'Decent';
 export type ProcessingSpeed = 'Slow' | 'Medium' | 'Fast' | 'Very Fast' | 'Ultra Fast';
 
@@ -61,6 +61,12 @@ export const MODEL_DISPLAY_CONFIG: Record<string, ModelDisplayInfo> = {
     recommended: true,
     tier: 'fastest'
   },
+  'cohere-transcribe-2.0-q4': {
+    friendlyName: 'Multilingual Precise',
+    icon: '🎯',
+    tagline: 'Most accurate • 14 languages • best for retranscribing',
+    tier: 'precise'
+  },
   'parakeet-tdt-0.6b-v3-int8': {
     friendlyName: 'Lightning',
     icon: '⚡',
@@ -91,6 +97,14 @@ export const PARAKEET_MODEL_CONFIGS: Record<string, Partial<ParakeetModelInfo>> 
     accuracy: 'High',
     speed: 'Ultra Fast',
     quantization: 'Int8',
+    family: 'Cohere'
+  },
+  'cohere-transcribe-2.0-q4': {
+    description: 'Cohere Transcribe 2.0, 14 languages, 4-bit',
+    size_mb: 2181, // 2.1GB encoder + 154MB decoder (onnx-community q4) + Nano's preprocessor and vocab
+    accuracy: 'High',
+    speed: 'Slow',
+    quantization: 'Int4',
     family: 'Cohere'
   },
   'parakeet-tdt-0.6b-v3-int8': {
@@ -164,6 +178,8 @@ export function getModelPerformanceBadge(quantization: QuantizationType): { labe
       return { label: 'Full Precision', color: 'blue' };
     case 'Int8':
       return { label: 'Int8 Quantized', color: 'green' };
+    case 'Int4':
+      return { label: 'Int4 Quantized', color: 'green' };
     default:
       return { label: 'Standard', color: 'gray' };
   }

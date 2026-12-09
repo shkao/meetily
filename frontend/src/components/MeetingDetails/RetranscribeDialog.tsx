@@ -21,6 +21,7 @@ import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { LANGUAGES } from '@/constants/languages';
+import { COHERE_LANGUAGES, isCohereModel } from '@/lib/parakeet';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
 import Analytics from '@/lib/analytics';
 
@@ -92,13 +93,21 @@ export function RetranscribeDialog({
     const name = selectedModelKey.slice(colonIndex + 1);
     return availableModels.find(m => m.provider === provider && m.name === name);
   }, [selectedModelKey, availableModels]);
-  const isParakeetModel = selectedModelDetails?.provider === 'parakeet';
+  // The "parakeet" provider runs Parakeet (auto-detection only) or Cohere
+  // (its 14 languages, no translation)
+  const isCohere = selectedModelDetails?.provider === 'parakeet' && isCohereModel(selectedModelDetails?.name);
+  const isParakeetModel = selectedModelDetails?.provider === 'parakeet' && !isCohere;
+  const languageOptions = isCohere
+    ? LANGUAGES.filter((lang) => COHERE_LANGUAGES.has(lang.code))
+    : LANGUAGES;
 
   useEffect(() => {
     if (isParakeetModel && selectedLang !== 'auto') {
       setSelectedLang('auto');
+    } else if (isCohere && !COHERE_LANGUAGES.has(selectedLang)) {
+      setSelectedLang('auto');
     }
-  }, [isParakeetModel, selectedLang]);
+  }, [isParakeetModel, isCohere, selectedLang]);
 
   // Reset state only when dialog transitions from closed to open
   // This prevents re-initialization when config changes while dialog is already open
@@ -312,7 +321,7 @@ export function RetranscribeDialog({
                     <SelectValue placeholder="Select language" />
                   </SelectTrigger>
                   <SelectContent className="max-h-60">
-                    {LANGUAGES.map((lang) => (
+                    {languageOptions.map((lang) => (
                       <SelectItem key={lang.code} value={lang.code}>
                         {lang.name}
                       </SelectItem>
