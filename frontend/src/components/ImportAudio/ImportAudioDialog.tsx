@@ -36,6 +36,7 @@ import { useImportAudio, ImportResult } from '@/hooks/useImportAudio';
 import { useRouter } from 'next/navigation';
 import { useSidebar } from '../Sidebar/SidebarProvider';
 import { LANGUAGES } from '@/constants/languages';
+import { COHERE_LANGUAGES, isCohereModel } from '@/lib/parakeet';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
 
 
@@ -169,13 +170,21 @@ export function ImportAudioDialog({
     const name = selectedModelKey.slice(colonIndex + 1);
     return availableModels.find((m) => m.provider === provider && m.name === name);
   }, [selectedModelKey, availableModels]);
-  const isParakeetModel = selectedModel?.provider === 'parakeet';
+  // The "parakeet" provider runs Parakeet (auto-detection only) or Cohere
+  // (its 14 languages, no translation)
+  const isCohere = selectedModel?.provider === 'parakeet' && isCohereModel(selectedModel?.name);
+  const isParakeetModel = selectedModel?.provider === 'parakeet' && !isCohere;
+  const languageOptions = isCohere
+    ? LANGUAGES.filter((lang) => COHERE_LANGUAGES.has(lang.code))
+    : LANGUAGES;
 
   useEffect(() => {
     if (isParakeetModel && selectedLang !== 'auto') {
       setSelectedLang('auto');
+    } else if (isCohere && !COHERE_LANGUAGES.has(selectedLang)) {
+      setSelectedLang('auto');
     }
-  }, [isParakeetModel, selectedLang]);
+  }, [isParakeetModel, isCohere, selectedLang]);
 
   const handleSelectFile = async () => {
     const info = await selectFile();
@@ -354,7 +363,7 @@ export function ImportAudioDialog({
                               <SelectValue placeholder="Select language" />
                             </SelectTrigger>
                             <SelectContent className="max-h-60">
-                              {LANGUAGES.map((lang) => (
+                              {languageOptions.map((lang) => (
                                 <SelectItem key={lang.code} value={lang.code}>
                                   {lang.name}
                                 </SelectItem>

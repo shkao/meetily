@@ -3,6 +3,7 @@ import { Globe } from 'lucide-react';
 import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
+import { COHERE_LANGUAGES, isCohereModel } from '@/lib/parakeet';
 
 export interface Language {
   code: string;
@@ -122,9 +123,6 @@ interface LanguageSelectionProps {
   model?: string;
 }
 
-// Languages Cohere Transcribe 2.0 has a prompt token for; it cannot translate
-const COHERE_LANGUAGES = new Set(['auto', 'ar', 'de', 'el', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'vi', 'zh']);
-
 export function LanguageSelection({
   selectedLanguage,
   onLanguageChange,
@@ -137,7 +135,7 @@ export function LanguageSelection({
 
   // The "parakeet" provider runs Parakeet (auto-detection only) or Cohere
   // (manual selection among its 14 languages, no translation)
-  const isCohere = provider === 'parakeet' && !!model?.startsWith('cohere-');
+  const isCohere = provider === 'parakeet' && isCohereModel(model);
   const isParakeet = provider === 'parakeet' && !isCohere;
   const availableLanguages = isCohere
     ? LANGUAGES.filter(lang => COHERE_LANGUAGES.has(lang.code))

@@ -169,6 +169,13 @@ export function getModelPerformanceBadge(quantization: QuantizationType): { labe
   }
 }
 
+// Languages Cohere Transcribe 2.0 has a prompt token for; it cannot translate
+export const COHERE_LANGUAGES = new Set(['auto', 'ar', 'de', 'el', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'vi', 'zh']);
+
+export function isCohereModel(modelName?: string | null): boolean {
+  return !!modelName?.startsWith('cohere-');
+}
+
 export function getRecommendedModel(systemSpecs?: { ram: number; cores: number }): string {
   // Cohere Nano: as fast as Parakeet v3 int8 and adds Japanese and Chinese
   return 'cohere-transcribe-2.0-nano-int8';
