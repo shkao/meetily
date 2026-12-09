@@ -8,9 +8,10 @@ import { useOnboarding } from '@/contexts/OnboardingContext';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getSummaryModelSizeLabel, getSummaryModelSizeMb } from '@/lib/onboarding-summary-model';
-import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
+import { PARAKEET_MODEL_CONFIGS, type ParakeetDownloadProgressEvent } from '@/lib/parakeet';
 
 const PARAKEET_MODEL = 'cohere-transcribe-2.0-nano-int8';
+const PARAKEET_MODEL_MB = PARAKEET_MODEL_CONFIGS[PARAKEET_MODEL].size_mb ?? 0;
 
 type DownloadStatus = 'waiting' | 'downloading' | 'completed' | 'cancelled' | 'error';
 
@@ -42,7 +43,7 @@ export function DownloadProgressStep() {
     status: parakeetDownloaded ? 'completed' : 'waiting',
     progress: parakeetDownloaded ? 100 : 0,
     downloadedMb: 0,
-    totalMb: 670,
+    totalMb: PARAKEET_MODEL_MB,
     speedMbps: 0,
   });
 
@@ -502,7 +503,7 @@ export function DownloadProgressStep() {
             'Transcription Engine',
             <Mic className="w-5 h-5 text-gray-600" />,
             parakeetState,
-            '~670 MB'
+            `~${PARAKEET_MODEL_MB} MB`
           )}
 
           {renderDownloadCard(

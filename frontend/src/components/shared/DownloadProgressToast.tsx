@@ -7,6 +7,12 @@ import { X, Download, Check, Loader2, ArrowBigDownDash } from 'lucide-react';
 import { getDownloadTotalMb } from '@/lib/onboarding-summary-model';
 import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
 
+// The "parakeet" provider also runs Cohere models; name the one downloading.
+const transcriptionModelLabel = (modelName: string) =>
+  modelName.startsWith('cohere-')
+    ? 'Transcription Model (Cohere Nano)'
+    : 'Transcription Model (Parakeet)';
+
 interface DownloadProgress {
   modelName: string;
   displayName: string;
@@ -228,7 +234,7 @@ export function useDownloadProgressToast() {
         const { modelName, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
         const downloadData: DownloadProgress = {
           modelName,
-          displayName: 'Transcription Model (Parakeet)',
+          displayName: transcriptionModelLabel(modelName),
           progress,
           downloadedMb: downloaded_mb ?? 0,
           totalMb: total_mb ?? 670,
@@ -253,7 +259,7 @@ export function useDownloadProgressToast() {
         const { modelName } = event.payload;
         const downloadData: DownloadProgress = {
           modelName,
-          displayName: 'Transcription Model (Parakeet)',
+          displayName: transcriptionModelLabel(modelName),
           progress: 100,
           downloadedMb: 670,
           totalMb: 670,
@@ -272,7 +278,7 @@ export function useDownloadProgressToast() {
         const { modelName, error } = event.payload;
         const downloadData: DownloadProgress = {
           modelName,
-          displayName: 'Transcription Model (Parakeet)',
+          displayName: transcriptionModelLabel(modelName),
           progress: 0,
           downloadedMb: 0,
           totalMb: 670,
