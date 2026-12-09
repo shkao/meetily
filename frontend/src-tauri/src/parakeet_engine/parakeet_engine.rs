@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 pub enum QuantizationType {
     FP32,   // Full precision
     Int8,   // 8-bit integer quantization (faster)
+    Int4,   // 4-bit weights (MatMulNBits)
 }
 
 impl Default for QuantizationType {
@@ -135,6 +136,41 @@ const COHERE_NANO_ARTIFACTS: &[ArtifactSpec] = &[
     ArtifactSpec { filename: "vocab.txt", exact_bytes: 207_432 },
 ];
 
+/// Cohere Transcribe 2.0 (full) as onnx-community's q4 export, plus Nano's
+/// preprocessor and vocabulary, which give the same features and token ids.
+const COHERE_FULL_ARTIFACTS: &[ArtifactSpec] = &[
+    ArtifactSpec { filename: "preprocessor.onnx", exact_bytes: 1_190_501 },
+    ArtifactSpec { filename: "vocab.txt", exact_bytes: 207_432 },
+    ArtifactSpec { filename: "encoder_model_q4.onnx", exact_bytes: 2_067_265 },
+    ArtifactSpec { filename: "encoder_model_q4.onnx_data", exact_bytes: 1_073_694_164 },
+    ArtifactSpec { filename: "encoder_model_q4.onnx_data_1", exact_bytes: 1_047_756_800 },
+    ArtifactSpec { filename: "decoder_model_merged_q4.onnx", exact_bytes: 455_346 },
+    ArtifactSpec { filename: "decoder_model_merged_q4.onnx_data", exact_bytes: 161_583_104 },
+];
+
+const COHERE_NANO_SOURCE: &str =
+    "https://huggingface.co/AugmentedHearing/cohere-transcribe-2.0-nano-onnx/resolve/c0ae7fc1dd08f12e7bc4a381a08b271e0e9a7632";
+const COHERE_FULL_Q4_SOURCE: &str =
+    "https://huggingface.co/onnx-community/cohere-transcribe-2.0-ONNX/resolve/03597dd031704c6ca168d70cfe7026176dd952b5/onnx";
+
+/// Artifacts fetched from a base URL other than their model's. Each filename
+/// belongs to one model only (see the test), so no other download changes.
+const ARTIFACT_SOURCE_OVERRIDES: &[(&str, &str)] = &[
+    ("encoder_model_q4.onnx", COHERE_FULL_Q4_SOURCE),
+    ("encoder_model_q4.onnx_data", COHERE_FULL_Q4_SOURCE),
+    ("encoder_model_q4.onnx_data_1", COHERE_FULL_Q4_SOURCE),
+    ("decoder_model_merged_q4.onnx", COHERE_FULL_Q4_SOURCE),
+    ("decoder_model_merged_q4.onnx_data", COHERE_FULL_Q4_SOURCE),
+];
+
+fn artifact_url(base_url: &str, filename: &str) -> String {
+    let base = ARTIFACT_SOURCE_OVERRIDES
+        .iter()
+        .find(|(name, _)| *name == filename)
+        .map_or(base_url, |(_, source)| source);
+    format!("{}/{}", base.trim_end_matches('/'), filename)
+}
+
 const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[
     ModelSpec {
         name: "cohere-transcribe-2.0-nano-int8",
@@ -143,8 +179,18 @@ const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[
         quantization: QuantizationType::Int8,
         speed: "Ultra Fast (multilingual)",
         description: "Cohere Transcribe 2.0 Nano: 14 languages including Japanese and Chinese, int8",
-        source_base_url: "https://huggingface.co/AugmentedHearing/cohere-transcribe-2.0-nano-onnx/resolve/c0ae7fc1dd08f12e7bc4a381a08b271e0e9a7632",
+        source_base_url: COHERE_NANO_SOURCE,
         artifacts: COHERE_NANO_ARTIFACTS,
+    },
+    ModelSpec {
+        name: "cohere-transcribe-2.0-q4",
+        family: ModelFamily::Cohere,
+        size_mb: 2181,
+        quantization: QuantizationType::Int4,
+        speed: "Slow (post-meeting)",
+        description: "Cohere Transcribe 2.0, most accurate: 14 languages, about 2 s per segment and 2.7 GB of memory. Best for retranscribing a finished meeting",
+        source_base_url: COHERE_NANO_SOURCE,
+        artifacts: COHERE_FULL_ARTIFACTS,
     },
     ModelSpec {
         name: "parakeet-tdt-0.6b-v3-int8",
@@ -960,7 +1006,7 @@ impl ParakeetEngine {
                 continue;
             }
 
-            let file_url = format!("{}/{}", base_url.trim_end_matches('/'), artifact.filename);
+            let file_url = artifact_url(base_url, artifact.filename);
             let range_start = (local_bytes > 0 && local_bytes < artifact.exact_bytes)
                 .then_some(local_bytes);
             let response = self
@@ -1305,6 +1351,32 @@ mod tests {
         source_base_url: "",
         artifacts: SMALL_ARTIFACTS,
     }];
+
+    #[test]
+    fn artifact_overrides_apply_to_one_model_only() {
+        for (filename, _) in ARTIFACT_SOURCE_OVERRIDES {
+            let owners: Vec<&str> = PARAKEET_MODEL_SPECS
+                .iter()
+                .filter(|spec| spec.artifacts.iter().any(|a| a.filename == *filename))
+                .map(|spec| spec.name)
+                .collect();
+            assert_eq!(owners, vec!["cohere-transcribe-2.0-q4"], "{}", filename);
+        }
+        let full = find_model_spec("cohere-transcribe-2.0-q4").expect("full model spec");
+        let urls: Vec<String> = full
+            .artifacts
+            .iter()
+            .map(|a| artifact_url(full.source_base_url, a.filename))
+            .collect();
+        assert!(urls[0].starts_with(COHERE_NANO_SOURCE) && urls[0].ends_with("/preprocessor.onnx"));
+        assert!(urls[1].starts_with(COHERE_NANO_SOURCE) && urls[1].ends_with("/vocab.txt"));
+        assert!(urls[2..].iter().all(|url| url.starts_with(COHERE_FULL_Q4_SOURCE)));
+        assert_eq!(
+            artifact_url("https://example.test/base/", "vocab.txt"),
+            "https://example.test/base/vocab.txt"
+        );
+    }
+
 
     struct ExpectedResponse {
         filename: &'static str,

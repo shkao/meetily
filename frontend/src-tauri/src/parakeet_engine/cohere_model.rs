@@ -1,17 +1,23 @@
-//! Cohere Transcribe 2.0 Nano on ONNX Runtime (CPU).
+//! Cohere Transcribe 2.0 (Nano and full) on ONNX Runtime (CPU).
 //!
-//! Uses the three-graph export at AugmentedHearing/cohere-transcribe-2.0-nano-onnx:
+//! Nano uses the three-graph export at AugmentedHearing/cohere-transcribe-2.0-nano-onnx:
 //! `preprocessor.onnx` turns 16 kHz audio into log-mel features,
 //! `encoder.int8.onnx` computes the decoder's cross-attention keys and values
 //! once, and `decoder.int8.onnx` emits one token per step over an explicit
-//! self-attention cache. Decoding is greedy until `<|endoftext|>`.
+//! self-attention cache.
+//!
+//! The full model uses onnx-community/cohere-transcribe-2.0-ONNX (q4): its
+//! encoder returns hidden states, and its merged decoder takes and returns a
+//! `past_key_values.*` tensor per layer. It shares Nano's preprocessor and
+//! vocabulary, which compute the same features and token ids.
+//! Decoding is greedy until `<|endoftext|>` for both.
 
 use ndarray::{Array2, Array5, ArrayD, Axis};
 use ort::ep::CPU as CPUExecutionProvider;
 use ort::inputs;
 use ort::session::builder::{AutoDevicePolicy, GraphOptimizationLevel};
 use ort::session::Session;
-use ort::value::TensorRef;
+use ort::value::{DynValue, Tensor, TensorRef, ValueType};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -37,10 +43,27 @@ const LANGUAGES: [&str; 14] = [
     "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
 ];
 
+/// Files that mark the full model's layout; Nano's are `encoder.int8.onnx`
+/// and `decoder.int8.onnx`.
+const FULL_ENCODER: &str = "encoder_model_q4.onnx";
+const FULL_DECODER: &str = "decoder_model_merged_q4.onnx";
+
+enum Graphs {
+    Nano {
+        encoder: Session,
+        decoder: Session,
+    },
+    Full {
+        encoder: Session,
+        decoder: Session,
+        /// `past_key_values.*` inputs with their head count and head size.
+        cache_inputs: Vec<(String, usize, usize)>,
+    },
+}
+
 pub struct CohereModel {
     preprocessor: Session,
-    encoder: Session,
-    decoder: Session,
+    graphs: Graphs,
     pieces: Vec<String>,
     /// `▁ <|startofcontext|> <|startoftranscript|> <|pnc|> <|verbatim|>`
     prompt_prefix: Vec<i64>,
@@ -109,10 +132,39 @@ impl CohereModel {
             language_ids.insert(code, id(&format!("<|{}|>", code))?);
         }
 
+        let graphs = if dir.join(FULL_ENCODER).exists() {
+            let decoder = session(dir, FULL_DECODER)?;
+            let cache_inputs = decoder
+                .inputs()
+                .iter()
+                .filter(|input| input.name().starts_with("past_key_values."))
+                .map(|input| match input.dtype() {
+                    ValueType::Tensor { shape, .. } if shape.len() == 4 => Ok((
+                        input.name().to_string(),
+                        shape[1] as usize,
+                        shape[3] as usize,
+                    )),
+                    _ => Err(ParakeetError::InputNotFound(format!(
+                        "4-D cache input {}",
+                        input.name()
+                    ))),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Graphs::Full {
+                encoder: session(dir, FULL_ENCODER)?,
+                decoder,
+                cache_inputs,
+            }
+        } else {
+            Graphs::Nano {
+                encoder: session(dir, "encoder.int8.onnx")?,
+                decoder: session(dir, "decoder.int8.onnx")?,
+            }
+        };
+
         Ok(Self {
             preprocessor: session(dir, "preprocessor.onnx")?,
-            encoder: session(dir, "encoder.int8.onnx")?,
-            decoder: session(dir, "decoder.int8.onnx")?,
+            graphs,
             unknown_language: id("<|unklang|>")?,
             eos: id("<|endoftext|>")?,
             language_ids,
@@ -163,50 +215,14 @@ impl CohereModel {
                 .run(inputs!["waveform" => TensorRef::from_array_view(waveform.view())?])?;
             output(&outputs, "features")?
         };
-        let (cross_k, cross_v) = {
-            let outputs = self
-                .encoder
-                .run(inputs!["features" => TensorRef::from_array_view(features.view())?])?;
-            (output(&outputs, "cross_k")?, output(&outputs, "cross_v")?)
-        };
-
-        let empty = Array5::<f32>::zeros((CACHE_LAYERS, 1, CACHE_HEADS, 0, CACHE_HEAD_DIM));
-        let mut past_k = empty.clone().into_dyn();
-        let mut past_v = empty.into_dyn();
-        let mut step_ids = self.prompt_prefix.clone();
-        step_ids.push(language_id);
-        let mut generated = Vec::new();
-        let mut finished = false;
-        for _ in 0..MAX_NEW_TOKENS {
-            let input_ids = Array2::from_shape_vec((1, step_ids.len()), step_ids.clone())?;
-            let outputs = self.decoder.run(inputs![
-                "input_ids" => TensorRef::from_array_view(input_ids.view())?,
-                "past_k" => TensorRef::from_array_view(past_k.view())?,
-                "past_v" => TensorRef::from_array_view(past_v.view())?,
-                "cross_k" => TensorRef::from_array_view(cross_k.view())?,
-                "cross_v" => TensorRef::from_array_view(cross_v.view())?,
-            ])?;
-            let logits = output(&outputs, "logits")?;
-            let token = logits
-                .index_axis(Axis(0), 0)
-                .iter()
-                .enumerate()
-                .fold((0usize, f32::NEG_INFINITY), |best, (i, &v)| {
-                    if v > best.1 { (i, v) } else { best }
-                })
-                .0 as i64;
-            if token == self.eos {
-                finished = true;
-                break;
+        let mut prompt = self.prompt_prefix.clone();
+        prompt.push(language_id);
+        let generated = match &mut self.graphs {
+            Graphs::Nano { encoder, decoder } => decode_nano(encoder, decoder, &features, prompt, self.eos)?,
+            Graphs::Full { encoder, decoder, cache_inputs } => {
+                decode_full(encoder, decoder, cache_inputs, &features, prompt, self.eos)?
             }
-            generated.push(token);
-            past_k = output(&outputs, "present_k")?;
-            past_v = output(&outputs, "present_v")?;
-            step_ids = vec![token];
-        }
-        if !finished {
-            log::warn!("Cohere decoding hit the {} token limit", MAX_NEW_TOKENS);
-        }
+        };
         Ok(self.detokenize(&generated))
     }
 
@@ -235,6 +251,125 @@ impl CohereModel {
         text.push_str(&String::from_utf8_lossy(&bytes));
         text.trim().to_string()
     }
+}
+
+/// Index of the largest value: greedy decoding.
+fn argmax<'a>(values: impl Iterator<Item = &'a f32>) -> i64 {
+    values
+        .enumerate()
+        .fold((0usize, f32::NEG_INFINITY), |best, (i, &v)| if v > best.1 { (i, v) } else { best })
+        .0 as i64
+}
+
+fn warn_if_truncated(finished: bool) {
+    if !finished {
+        log::warn!("Cohere decoding hit the {} token limit", MAX_NEW_TOKENS);
+    }
+}
+
+fn decode_nano(
+    encoder: &mut Session,
+    decoder: &mut Session,
+    features: &ArrayD<f32>,
+    prompt: Vec<i64>,
+    eos: i64,
+) -> Result<Vec<i64>, ParakeetError> {
+    let (cross_k, cross_v) = {
+        let outputs =
+            encoder.run(inputs!["features" => TensorRef::from_array_view(features.view())?])?;
+        (output(&outputs, "cross_k")?, output(&outputs, "cross_v")?)
+    };
+
+    let empty = Array5::<f32>::zeros((CACHE_LAYERS, 1, CACHE_HEADS, 0, CACHE_HEAD_DIM));
+    let mut past_k = empty.clone().into_dyn();
+    let mut past_v = empty.into_dyn();
+    let mut step_ids = prompt;
+    let mut generated = Vec::new();
+    let mut finished = false;
+    for _ in 0..MAX_NEW_TOKENS {
+        let input_ids = Array2::from_shape_vec((1, step_ids.len()), step_ids.clone())?;
+        let outputs = decoder.run(inputs![
+            "input_ids" => TensorRef::from_array_view(input_ids.view())?,
+            "past_k" => TensorRef::from_array_view(past_k.view())?,
+            "past_v" => TensorRef::from_array_view(past_v.view())?,
+            "cross_k" => TensorRef::from_array_view(cross_k.view())?,
+            "cross_v" => TensorRef::from_array_view(cross_v.view())?,
+        ])?;
+        let logits = output(&outputs, "logits")?;
+        let token = argmax(logits.index_axis(Axis(0), 0).iter());
+        if token == eos {
+            finished = true;
+            break;
+        }
+        generated.push(token);
+        past_k = output(&outputs, "present_k")?;
+        past_v = output(&outputs, "present_v")?;
+        step_ids = vec![token];
+    }
+    warn_if_truncated(finished);
+    Ok(generated)
+}
+
+fn decode_full(
+    encoder: &mut Session,
+    decoder: &mut Session,
+    cache_inputs: &[(String, usize, usize)],
+    features: &ArrayD<f32>,
+    prompt: Vec<i64>,
+    eos: i64,
+) -> Result<Vec<i64>, ParakeetError> {
+    let hidden: DynValue = {
+        let mut outputs = encoder
+            .run(inputs!["input_features" => TensorRef::from_array_view(features.view())?])?;
+        outputs
+            .remove("last_hidden_state")
+            .ok_or_else(|| ParakeetError::OutputNotFound("last_hidden_state".to_string()))?
+    };
+
+    // Every cache starts empty. The decoder's self-attention caches grow each
+    // step; the cross-attention ("encoder") caches come from the first step
+    // and stay fixed, as in the reference decoder.
+    let mut cache: Vec<(String, DynValue)> = cache_inputs
+        .iter()
+        .map(|(name, heads, head_dim)| {
+            let empty = ndarray::Array4::<f32>::zeros((1, *heads, 0, *head_dim));
+            Ok((name.clone(), Tensor::from_array(empty)?.into_dyn()))
+        })
+        .collect::<Result<_, ParakeetError>>()?;
+
+    let mut step_ids = prompt;
+    let mut generated = Vec::new();
+    let mut finished = false;
+    for step in 0..MAX_NEW_TOKENS {
+        let input_ids = Array2::from_shape_vec((1, step_ids.len()), step_ids.clone())?;
+        let mut feed: Vec<(String, ort::session::SessionInputValue<'_>)> = Vec::with_capacity(cache.len() + 2);
+        feed.push(("input_ids".to_string(), TensorRef::from_array_view(input_ids.view())?.into()));
+        feed.push(("encoder_hidden_states".to_string(), (&hidden).into()));
+        for (name, value) in &cache {
+            feed.push((name.clone(), value.into()));
+        }
+        let mut outputs = decoder.run(feed)?;
+        let logits = output(&outputs, "logits")?;
+        let last = logits.shape()[1] - 1;
+        let token = argmax(logits.index_axis(Axis(0), 0).index_axis(Axis(0), last).iter());
+        if token == eos {
+            finished = true;
+            break;
+        }
+        generated.push(token);
+        for (name, value) in cache.iter_mut() {
+            if step > 0 && name.contains(".encoder.") {
+                continue;
+            }
+            let present = name.replacen("past_key_values.", "present.", 1);
+            *value = outputs
+                .remove(&present)
+                .ok_or_else(|| ParakeetError::OutputNotFound(present.clone()))?;
+        }
+        step_ids = vec![token];
+    }
+    warn_if_truncated(finished);
+    Ok(generated)
 }
 
 /// Split audio longer than `MAX_CHUNK_SAMPLES` at the quietest 100 ms window
