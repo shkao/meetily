@@ -12,6 +12,8 @@
 //! vocabulary, which compute the same features and token ids.
 //! Decoding is greedy until `<|endoftext|>` for both.
 
+use ferrous_opencc::config::BuiltinConfig;
+use ferrous_opencc::OpenCC;
 use ndarray::{Array2, Array5, ArrayD, Axis};
 use ort::ep::CPU as CPUExecutionProvider;
 use ort::inputs;
@@ -70,6 +72,9 @@ pub struct CohereModel {
     unknown_language: i64,
     language_ids: HashMap<&'static str, i64>,
     eos: i64,
+    /// Cohere writes Chinese in Simplified characters; meetily shows it in
+    /// Taiwan Traditional, with Taiwan vocabulary (OpenCC s2twp).
+    to_zh_tw: OpenCC,
 }
 
 fn session(model_dir: &Path, file: &str) -> Result<Session, ParakeetError> {
@@ -170,6 +175,8 @@ impl CohereModel {
             language_ids,
             prompt_prefix,
             pieces,
+            to_zh_tw: OpenCC::from_config(BuiltinConfig::S2twp)
+                .map_err(|e| ParakeetError::RuntimeUnavailable(format!("OpenCC s2twp: {e}")))?,
         })
     }
 
@@ -204,7 +211,13 @@ impl CohereModel {
                 texts.push(text);
             }
         }
-        Ok(texts.join(" "))
+        let text = texts.join(" ");
+        let chinese = match language {
+            Some("zh") => true,
+            None | Some("auto") | Some("auto-translate") => is_chinese(&text),
+            Some(_) => false,
+        };
+        Ok(if chinese { self.to_zh_tw.convert(&text) } else { text })
     }
 
     fn transcribe_chunk(&mut self, chunk: &[f32], language_id: i64) -> Result<String, ParakeetError> {
@@ -251,6 +264,21 @@ impl CohereModel {
         text.push_str(&String::from_utf8_lossy(&bytes));
         text.trim().to_string()
     }
+}
+
+/// Han characters with no kana or hangul: auto-detected Chinese, not
+/// Japanese or Korean.
+fn is_chinese(text: &str) -> bool {
+    let mut han = false;
+    for c in text.chars() {
+        match c as u32 {
+            0x3040..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F => return false,
+            0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7AF => return false,
+            0x3400..=0x4DBF | 0x4E00..=0x9FFF => han = true,
+            _ => {}
+        }
+    }
+    han
 }
 
 /// Index of the largest value: greedy decoding.
@@ -431,10 +459,29 @@ mod tests {
             let text = model
                 .transcribe_samples(samples, Some(language.trim()))
                 .expect("transcribe");
-            assert_eq!(text, expected.trim(), "{}", path.display());
+            // The Python reference writes Chinese in Simplified characters.
+            let expected = match language.trim() {
+                "zh" => model.to_zh_tw.convert(expected.trim()),
+                _ => expected.trim().to_string(),
+            };
+            assert_eq!(text, expected, "{}", path.display());
             checked += 1;
         }
         assert!(checked > 0, "no fixtures in {}", fixtures.display());
+    }
+
+    #[test]
+    fn detects_chinese_by_script() {
+        assert!(is_chinese("它们的热行为不像地球上的大型洞穴那么稳定"));
+        assert!(!is_chinese("東京は日本の首都です"));
+        assert!(!is_chinese("서울은 한국의 수도입니다"));
+        assert!(!is_chinese("Hello, world"));
+    }
+
+    #[test]
+    fn converts_to_taiwan_traditional() {
+        let opencc = OpenCC::from_config(BuiltinConfig::S2twp).expect("s2twp");
+        assert_eq!(opencc.convert("这个软件的网络连接"), "這個軟體的網路連線");
     }
 
     #[test]
