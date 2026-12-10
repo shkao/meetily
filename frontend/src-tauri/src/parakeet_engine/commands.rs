@@ -575,3 +575,17 @@ pub async fn open_parakeet_models_folder() -> Result<(), String> {
     log::info!("Opened Parakeet models folder: {}", folder_path);
     Ok(())
 }
+
+/// Chinese script for Cohere output: "simplified" (Cohere's own) or
+/// "zh-TW" (Taiwan Traditional).
+#[tauri::command]
+pub async fn cohere_set_chinese_script(script: String) -> Result<(), String> {
+    let taiwan = match script.as_str() {
+        "simplified" => false,
+        "zh-TW" => true,
+        other => return Err(format!("Unknown Chinese script: {}", other)),
+    };
+    super::cohere_model::set_taiwan_traditional(taiwan);
+    log::info!("Cohere Chinese script set to {}", script);
+    Ok(())
+}

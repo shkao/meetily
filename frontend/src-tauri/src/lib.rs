@@ -798,6 +798,7 @@ pub fn run() {
             // Parakeet engine commands
             parakeet_engine::commands::parakeet_init,
             parakeet_engine::commands::parakeet_get_available_models,
+            parakeet_engine::commands::cohere_set_chinese_script,
             parakeet_engine::commands::parakeet_load_model,
             parakeet_engine::commands::parakeet_get_current_model,
             parakeet_engine::commands::parakeet_is_model_loaded,

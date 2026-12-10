@@ -12,6 +12,8 @@
 //! vocabulary, which compute the same features and token ids.
 //! Decoding is greedy until `<|endoftext|>` for both.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use ferrous_opencc::config::BuiltinConfig;
 use ferrous_opencc::OpenCC;
 use ndarray::{Array2, Array5, ArrayD, Axis};
@@ -72,9 +74,16 @@ pub struct CohereModel {
     unknown_language: i64,
     language_ids: HashMap<&'static str, i64>,
     eos: i64,
-    /// Cohere writes Chinese in Simplified characters; meetily shows it in
+    /// Cohere writes Chinese in Simplified characters; this converts it to
     /// Taiwan Traditional, with Taiwan vocabulary (OpenCC s2twp).
     to_zh_tw: OpenCC,
+}
+
+/// The Chinese script setting: false keeps Cohere's Simplified output.
+static TAIWAN_TRADITIONAL: AtomicBool = AtomicBool::new(false);
+
+pub fn set_taiwan_traditional(enabled: bool) {
+    TAIWAN_TRADITIONAL.store(enabled, Ordering::Relaxed);
 }
 
 fn session(model_dir: &Path, file: &str) -> Result<Session, ParakeetError> {
@@ -212,12 +221,8 @@ impl CohereModel {
             }
         }
         let text = texts.join(" ");
-        let chinese = match language {
-            Some("zh") => true,
-            None | Some("auto") | Some("auto-translate") => is_chinese(&text),
-            Some(_) => false,
-        };
-        Ok(if chinese { self.to_zh_tw.convert(&text) } else { text })
+        let convert = TAIWAN_TRADITIONAL.load(Ordering::Relaxed) && is_chinese_output(language, &text);
+        Ok(if convert { self.to_zh_tw.convert(&text) } else { text })
     }
 
     fn transcribe_chunk(&mut self, chunk: &[f32], language_id: i64) -> Result<String, ParakeetError> {
@@ -263,6 +268,16 @@ impl CohereModel {
         }
         text.push_str(&String::from_utf8_lossy(&bytes));
         text.trim().to_string()
+    }
+}
+
+/// Chinese when the language is zh, or when auto-detection returned text
+/// that is Chinese by script.
+fn is_chinese_output(language: Option<&str>, text: &str) -> bool {
+    match language {
+        Some("zh") => true,
+        None | Some("auto") | Some("auto-translate") => is_chinese(text),
+        Some(_) => false,
     }
 }
 
@@ -443,6 +458,7 @@ mod tests {
             std::env::var("COHERE_TEST_FIXTURES").expect("COHERE_TEST_FIXTURES"),
         );
         let mut model = CohereModel::new(&model_dir).expect("load Cohere model");
+        set_taiwan_traditional(true);
         let mut checked = 0;
         for entry in fs::read_dir(&fixtures).expect("read fixtures") {
             let path = entry.expect("fixture entry").path();
@@ -476,6 +492,9 @@ mod tests {
         assert!(!is_chinese("東京は日本の首都です"));
         assert!(!is_chinese("서울은 한국의 수도입니다"));
         assert!(!is_chinese("Hello, world"));
+        assert!(is_chinese_output(Some("zh"), "Hello"));
+        assert!(!is_chinese_output(Some("ja"), "日本"));
+        assert!(is_chinese_output(Some("auto"), "中文"));
     }
 
     #[test]

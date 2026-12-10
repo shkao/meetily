@@ -188,6 +188,8 @@ export function getModelPerformanceBadge(quantization: QuantizationType): { labe
 // Languages Cohere Transcribe 2.0 has a prompt token for; it cannot translate
 export const COHERE_LANGUAGES = new Set(['auto', 'ar', 'de', 'el', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'vi', 'zh']);
 
+export type ChineseScript = 'simplified' | 'zh-TW';
+
 export function isCohereModel(modelName?: string | null): boolean {
   return !!modelName?.startsWith('cohere-');
 }

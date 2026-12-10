@@ -8,6 +8,7 @@ import { invoke } from '@tauri-apps/api/core';
 import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
 import { BetaFeatures, BetaFeatureKey, loadBetaFeatures, saveBetaFeatures } from '@/types/betaFeatures';
+import type { ChineseScript } from '@/lib/parakeet';
 
 export interface OllamaModel {
   name: string;
@@ -60,6 +61,10 @@ interface ConfigContextType {
   // Language preference
   selectedLanguage: string;
   setSelectedLanguage: (lang: string) => void;
+
+  // Script for Chinese transcripts from Cohere models
+  chineseScript: ChineseScript;
+  setChineseScript: (script: ChineseScript) => void;
 
   // UI preferences
   showConfidenceIndicator: boolean;
@@ -149,6 +154,13 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     return 'auto';
   });
 
+  const [chineseScript, setChineseScriptState] = useState<ChineseScript>(() => {
+    if (typeof window !== 'undefined' && localStorage.getItem('chineseScript') === 'zh-TW') {
+      return 'zh-TW';
+    }
+    return 'simplified';
+  });
+
   // UI preferences state
   const [showConfidenceIndicator, setShowConfidenceIndicator] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
@@ -227,6 +239,13 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
         });
     }
   }, []); 
+
+  // Sync the Chinese script setting to Rust on mount
+  useEffect(() => {
+    invoke('cohere_set_chinese_script', { script: chineseScript }).catch(err =>
+      console.error('[ConfigContext] Failed to sync Chinese script to Rust:', err)
+    );
+  }, []);
 
   // Load model configuration on mount
   useEffect(() => {
@@ -489,6 +508,14 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
+  const handleSetChineseScript = useCallback((script: ChineseScript) => {
+    setChineseScriptState(script);
+    localStorage.setItem('chineseScript', script);
+    invoke('cohere_set_chinese_script', { script }).catch(err =>
+      console.error('Failed to sync Chinese script to Rust:', err)
+    );
+  }, []);
+
   const value: ConfigContextType = useMemo(() => ({
     modelConfig,
     setModelConfig,
@@ -503,6 +530,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     setSelectedDevices,
     selectedLanguage,
     setSelectedLanguage: handleSetSelectedLanguage,
+    chineseScript,
+    setChineseScript: handleSetChineseScript,
     showConfidenceIndicator,
     toggleConfidenceIndicator,
     betaFeatures,
@@ -526,6 +555,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     selectedDevices,
     selectedLanguage,
     handleSetSelectedLanguage,
+    chineseScript,
+    handleSetChineseScript,
     showConfidenceIndicator,
     toggleConfidenceIndicator,
     betaFeatures,

@@ -3,7 +3,7 @@ import { Globe } from 'lucide-react';
 import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
-import { COHERE_LANGUAGES, isCohereModel } from '@/lib/parakeet';
+import { COHERE_LANGUAGES, isCohereModel, type ChineseScript } from '@/lib/parakeet';
 
 export interface Language {
   code: string;
@@ -131,7 +131,7 @@ export function LanguageSelection({
   model
 }: LanguageSelectionProps) {
   const [saving, setSaving] = useState(false);
-  const { setSelectedLanguage } = useConfig();
+  const { setSelectedLanguage, chineseScript, setChineseScript } = useConfig();
 
   // The "parakeet" provider runs Parakeet (auto-detection only) or Cohere
   // (manual selection among its 14 languages, no translation)
@@ -203,6 +203,22 @@ export function LanguageSelection({
             </option>
           ))}
         </select>
+
+        {isCohere && (
+          <div className="space-y-1 pt-2">
+            <label htmlFor="chinese-script" className="text-sm font-medium text-gray-900">Chinese characters</label>
+            <select
+              id="chinese-script"
+              value={chineseScript}
+              onChange={(e) => setChineseScript(e.target.value as ChineseScript)}
+              disabled={disabled}
+              className="w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-50 disabled:text-gray-500"
+            >
+              <option value="simplified">Simplified (简体)</option>
+              <option value="zh-TW">Traditional, Taiwan (繁體)</option>
+            </select>
+          </div>
+        )}
 
         {/* Parakeet language limitation warning */}
         {isParakeet && (
