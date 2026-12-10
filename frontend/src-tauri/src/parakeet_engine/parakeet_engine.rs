@@ -580,9 +580,9 @@ impl ParakeetEngine {
                 *self.current_model_name.write().await = Some(model_name.to_string());
 
                 log::info!(
-                    "Successfully loaded Parakeet model: {} ({})",
+                    "Successfully loaded Parakeet model: {} ({:?})",
                     model_name,
-                    if quantized { "Int8 quantized" } else { "FP32" }
+                    model_info.quantization
                 );
                 Ok(())
             }
