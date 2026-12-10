@@ -155,10 +155,10 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   });
 
   const [chineseScript, setChineseScriptState] = useState<ChineseScript>(() => {
-    if (typeof window !== 'undefined' && localStorage.getItem('chineseScript') === 'zh-TW') {
-      return 'zh-TW';
+    if (typeof window !== 'undefined' && localStorage.getItem('chineseScript') === 'simplified') {
+      return 'simplified';
     }
-    return 'simplified';
+    return 'zh-TW';
   });
 
   // UI preferences state

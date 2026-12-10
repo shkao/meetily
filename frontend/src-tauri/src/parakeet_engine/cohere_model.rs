@@ -79,8 +79,9 @@ pub struct CohereModel {
     to_zh_tw: OpenCC,
 }
 
-/// The Chinese script setting: false keeps Cohere's Simplified output.
-static TAIWAN_TRADITIONAL: AtomicBool = AtomicBool::new(false);
+/// The Chinese script setting: Taiwan Traditional unless the user picks
+/// Cohere's own Simplified output.
+static TAIWAN_TRADITIONAL: AtomicBool = AtomicBool::new(true);
 
 pub fn set_taiwan_traditional(enabled: bool) {
     TAIWAN_TRADITIONAL.store(enabled, Ordering::Relaxed);
